@@ -39,7 +39,7 @@ covered.
 ## Use
 
 ```bash
-swamp extension source add ~/git/swamp-extensions/claude-maker   # or pull @keeb/claude-maker
+swamp extension pull @keeb/claude-maker
 swamp behavior create @keeb/claude-maker claude-md
 swamp behavior edit claude-md   # set globalArguments.description
 swamp behavior run claude-md generate                      # overwrites ./CLAUDE.md

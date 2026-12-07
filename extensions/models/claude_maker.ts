@@ -1,7 +1,7 @@
 import { z } from "npm:zod@4";
 
 // Generates a swamp repo's CLAUDE.md from scratch, from live state, in the
-// house structure (swamp-crm / swamp-media):
+// structure below:
 //
 //   <description>
 //   ## Job loop
@@ -676,6 +676,7 @@ export const model = {
         },
       ) => {
         const g = context.globalArgs;
+        context.logger.info("Indexing {repo}", { repo: context.repoDir });
         const swamp = swampRunner(
           resolveSwampBin(g.swampBin),
           context.repoDir,
@@ -709,15 +710,27 @@ export const model = {
           swampMd,
         });
         const changed = next !== existing;
-        if (changed && !args.dryRun) await Deno.writeTextFile(path, next);
-        context.logger.info("{verb} {path}", {
-          verb: args.dryRun
-            ? "Built (dry run)"
-            : changed
-            ? "Wrote"
-            : "Unchanged",
-          path,
-        });
+        if (changed && !args.dryRun) {
+          // Write beside the target and rename, so an interrupted run never
+          // leaves a truncated CLAUDE.md.
+          const tmp = `${path}.claude-maker.tmp`;
+          await Deno.writeTextFile(tmp, next);
+          await Deno.rename(tmp, path);
+        }
+        context.logger.info(
+          "{verb} {path}: {workflows} workflows, {behaviors} behaviors, {types} types",
+          {
+            verb: args.dryRun
+              ? "Built (dry run)"
+              : changed
+              ? "Wrote"
+              : "Unchanged",
+            path,
+            workflows: inventory.workflows.length,
+            behaviors: Object.keys(inventory.behaviors).length,
+            types: Object.keys(inventory.types).length,
+          },
+        );
 
         const fileHandle = await context.createFileWriter(
           "claudeMd",
