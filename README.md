@@ -1,0 +1,66 @@
+# @keeb/claude-maker
+
+Writes a swamp repo's `CLAUDE.md` from scratch, from live state, on every run.
+It is an index of commands and pointers, with no prose beyond the fixed job
+loop:
+
+```
+<description>
+
+## Job loop
+## Workflows (compile targets)          every workflow, then every behavior method
+When the user asks for <workflow>       run it, then query what its runs wrote
+## Catalog contract (what swamp produces)  every data item, its query and fields
+## Reference
+```
+
+- **Workflows (compile targets).** `swamp workflow run <name>` with its
+  `--input` flags (optional flags in brackets, with their defaults) and the
+  first sentence of its description. After the workflows comes every behavior
+  method as `swamp behavior run <name> <method>` with its arguments. Behaviors
+  of one type share one line per method (`<a|b|c>`). A type with `collapseAt` or
+  more behaviors (default 6) is addressed as `<name>`, with a
+  `swamp behavior list <type>` line.
+- **When the user asks for …** For each workflow that has written data:
+  1. the run command;
+  2. onward, one `swamp data query … --select …` for each data spec that the
+     workflow's runs wrote. This uses the `workflowName` recorded on the data.
+- **Catalog contract.** Every `<behavior>/<data name>` (names shared across
+  items collapse to a pattern such as `coverage-<…>`), with the spec
+  description, the count, the query that reads it, and its top-level attribute
+  names.
+- **Reference.** A link to `SWAMP.md` when the repo has one, and the
+  type-describe pointer.
+
+Behaviors come from definitions and from workflow steps that use direct type
+execution, so a repo whose behaviors only exist through workflow runs is still
+covered.
+
+## Use
+
+```bash
+swamp extension source add ~/git/swamp-extensions/claude-maker   # or pull @keeb/claude-maker
+swamp behavior create @keeb/claude-maker claude-md
+swamp behavior edit claude-md   # set globalArguments.description
+swamp behavior run claude-md generate                      # overwrites ./CLAUDE.md
+swamp behavior run claude-md generate --input dryRun=true  # build only; read it back:
+swamp data query 'modelName == "claude-md" && name == "claude-md"' --select content
+```
+
+| Argument             | Default                            | Meaning                                         |
+| -------------------- | ---------------------------------- | ----------------------------------------------- |
+| `path`               | `CLAUDE.md`                        | File to write, relative to the repo root        |
+| `dryRun`             | `false`                            | Store the file as data and leave the disk alone |
+| global `description` | `A collection of swamp workflows.` | Opening line                                    |
+| global `exclude`     | `["command/shell"]`                | Types left out, with their data                 |
+| global `collapseAt`  | `6`                                | Behaviors per type before `<name>` is used      |
+| global `maxFields`   | `12`                               | Attribute names listed per catalog entry        |
+| global `swampBin`    | running swamp                      | `swamp` executable for the read calls           |
+
+## How it reads
+
+The method context has no API that lists workflows, definitions or type schemas.
+They come from read-only calls in the repo: `swamp behavior list`,
+`swamp workflow search`, `swamp workflow get` and
+`swamp behavior type describe`, all with `--json`. Data and its provenance come
+from `context.queryData`.
