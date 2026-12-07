@@ -35,12 +35,12 @@ When the user asks for <workflow>       run it, then query what its runs wrote
   description, the count, the query that reads it, and its top-level attribute
   names.
 
+- **Reference.** A link to `SWAMP.md` when the repo has one, and the
+  type-describe pointer.
+
 Descriptions are never shortened, so whatever a workflow, method, spec or report
 says about itself reaches CLAUDE.md. Built-in `@swamp/*` reports, and reports
 this repo has never run, are left out.
-
-- **Reference.** A link to `SWAMP.md` when the repo has one, and the
-  type-describe pointer.
 
 Behaviors come from definitions and from workflow steps that use direct type
 execution, so a repo whose behaviors only exist through workflow runs is still
