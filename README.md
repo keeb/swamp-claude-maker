@@ -15,20 +15,30 @@ When the user asks for <workflow>       run it, then query what its runs wrote
 ```
 
 - **Workflows (compile targets).** `swamp workflow run <name>` with its
-  `--input` flags (optional flags in brackets, with their defaults) and the
-  first sentence of its description. After the workflows comes every behavior
-  method as `swamp behavior run <name> <method>` with its arguments. Behaviors
-  of one type share one line per method (`<a|b|c>`). A type with `collapseAt` or
-  more behaviors (default 6) is addressed as `<name>`, with a
-  `swamp behavior list <type>` line.
-- **When the user asks for …** For each workflow that has written data:
+  `--input` flags (optional flags in brackets, with their defaults) and its
+  whole description: the lead paragraph inline, and each later paragraph or
+  bullet as a nested bullet. After the workflows comes every behavior method as
+  `swamp behavior run <name> <method>` with its arguments, described the same
+  way. Behaviors of one type share one line per method (`<a|b|c>`). A type with
+  `collapseAt` or more behaviors (default 6) is addressed as `<name>`, with a
+  `swamp behavior list <type>` line. Then comes every report this repo has run
+  on a behavior, as `swamp report get <report> --model <behavior>`.
+- **When the user asks for …** For each workflow that has written data or
+  reports:
   1. the run command;
-  2. onward, one `swamp data query … --select …` for each data spec that the
-     workflow's runs wrote. This uses the `workflowName` recorded on the data.
+  2. onward, `swamp report get <report> --workflow <name>` for each report run
+     on that workflow, then one `swamp data query … --select …` for each data
+     spec that the workflow's runs wrote. This uses the `workflowName` recorded
+     on the data.
 - **Catalog contract.** Every `<behavior>/<data name>` (names shared across
   items collapse to a pattern such as `coverage-<…>`), with the spec
   description, the count, the query that reads it, and its top-level attribute
   names.
+
+Descriptions are never shortened, so whatever a workflow, method, spec or report
+says about itself reaches CLAUDE.md. Built-in `@swamp/*` reports, and reports
+this repo has never run, are left out.
+
 - **Reference.** A link to `SWAMP.md` when the repo has one, and the
   type-describe pointer.
 

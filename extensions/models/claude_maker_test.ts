@@ -1,12 +1,13 @@
 import { assertEquals } from "jsr:@std/assert@1.0.19";
 import {
-  firstSentence,
+  flatDescription,
   gather,
   inputFlags,
   type Inventory,
   JOB_LOOP,
   namePattern,
   renderClaudeMd,
+  splitDescription,
 } from "./claude_maker.ts";
 
 const opts = {
@@ -17,20 +18,28 @@ const opts = {
   swampMd: true,
 };
 
-Deno.test("firstSentence stops at the first sentence, not at e.g.", () => {
+Deno.test("splitDescription keeps everything: lead, then paragraphs and bullets", () => {
   assertEquals(
-    firstSentence(
-      "Search PreDB (prefix match, e.g. names). With no filters it lists.",
+    splitDescription(
+      "Scrape the list, enrich each show,\nand evaluate two ways:\n" +
+        "- deterministic: score\n  → `recommendations`.\n- TypeSafe: Jev answers.\n\n" +
+        "Held jobs stay in staging (e.g. under 0.83).\n",
     ),
-    "Search PreDB (prefix match, e.g. names).",
+    {
+      lead: "Scrape the list, enrich each show, and evaluate two ways:",
+      details: [
+        "deterministic: score → `recommendations`.",
+        "TypeSafe: Jev answers.",
+        "Held jobs stay in staging (e.g. under 0.83).",
+      ],
+    },
   );
-  assertEquals(firstSentence("one line\n  no stop"), "one line no stop");
-  assertEquals(firstSentence(undefined), "");
-  assertEquals(
-    firstSentence("Sweep (dossier each, incl. LinkedIn). Then post. More."),
-    "Sweep (dossier each, incl. LinkedIn).",
-  );
-  assertEquals(firstSentence("x ".repeat(200), 20).endsWith("…"), true);
+  assertEquals(splitDescription("- only a bullet"), {
+    lead: "",
+    details: ["only a bullet"],
+  });
+  assertEquals(splitDescription(undefined), { lead: "", details: [] });
+  assertEquals(flatDescription("A.\n- b\n- c"), "A. b c");
 });
 
 Deno.test("inputFlags: required bare, optional bracketed with defaults, json for arrays", () => {
@@ -67,7 +76,7 @@ const inv: Inventory = {
   self: "claude-md",
   workflows: [{
     name: "new-episodes",
-    description: "Is a new show out? Long tail.",
+    description: "Is a new show out? Long tail.\n- uses predb\n- then dedup",
     inputs: { properties: { show: { type: "string" } }, required: ["show"] },
     runs: ["predb aired", "predb aired", "→ child"],
   }],
@@ -132,6 +141,20 @@ const inv: Inventory = {
     { m: "mount-check", t: "command/shell", s: "log", n: "log" },
     { m: "predb", t: "@keeb/predb", s: "", n: "report-swamp-method-summary" },
   ],
+  reports: [
+    {
+      name: "@keeb/radar-summary",
+      description: "Aired, not on disk.",
+      scope: "workflow",
+      owners: ["new-episodes"],
+    },
+    {
+      name: "@keeb/dedup-summary",
+      description: "What is new.",
+      scope: "method",
+      owners: ["predb", "mount-check"],
+    },
+  ],
 };
 
 Deno.test("renderClaudeMd: whole file in the house structure", () => {
@@ -150,20 +173,23 @@ Deno.test("renderClaudeMd: whole file in the house structure", () => {
       JOB_LOOP,
       "",
       "## Workflows (compile targets)",
-      "- `swamp workflow run new-episodes --input show=<show>` — Is a new show out?",
+      "- `swamp workflow run new-episodes --input show=<show>` — Is a new show out? Long tail.",
+      "  - uses predb",
+      "  - then dedup",
       "- `swamp behavior list @keeb/resend/email --json` — the 3 `@keeb/resend/email` behaviors.",
       "- `swamp behavior run <name> send` — Send it.",
-      "- `swamp behavior run predb aired --input show=<show>` — Every episode pre'd in the window.",
+      "- `swamp behavior run predb aired --input show=<show>` — Every episode pre'd in the window. More.",
+      "- `swamp report get @keeb/dedup-summary --model predb --json` — What is new.",
       "",
       "When the user asks for new episodes",
-      "1. `swamp workflow run new-episodes --input show=<show>` — Is a new show out?",
-      `2. ${coverageQuery} — Season coverage per group.`,
-      `3. ${statsQuery}`,
+      "1. `swamp workflow run new-episodes --input show=<show>` — Is a new show out? Long tail.",
+      "2. `swamp report get @keeb/radar-summary --workflow new-episodes --json` — Aired, not on disk.",
+      `3. ${coverageQuery} — Season coverage per group. More.`,
+      `4. ${statsQuery}`,
       "",
       "## Catalog contract (what swamp produces)",
-      "Root: the swamp data lake (`swamp data query …`). No files on disk are authoritative.",
       `- \`@keeb/resend/email/email\` — 2 × \`email\`, read with ${emailQuery}.`,
-      `- \`predb/coverage-<…>\` — Season coverage per group. 2 × \`coverage\`, read with ${coverageQuery}. Fields: show, season, my-field, x (+2).`,
+      `- \`predb/coverage-<…>\` — Season coverage per group. More. 2 × \`coverage\`, read with ${coverageQuery}. Fields: show, season, my-field, x (+2).`,
       `- \`predb/search-x\` — 1 × \`releases\`, read with \`swamp data query 'modelName == "predb" && name == "search-x"' --select 'attributes'\`.`,
       `- \`predb/current\` — 1 × \`stats\`, read with ${statsQuery}.`,
       "",
@@ -175,9 +201,9 @@ Deno.test("renderClaudeMd: whole file in the house structure", () => {
   );
 });
 
-Deno.test("renderClaudeMd: no SWAMP.md link, no recipe for a workflow with no data", () => {
+Deno.test("renderClaudeMd: no SWAMP.md link, no recipe for a workflow with no data or reports", () => {
   const out = renderClaudeMd(
-    { ...inv, data: [] },
+    { ...inv, data: [], reports: [] },
     { ...opts, swampMd: false },
   );
   assertEquals(out.includes("When the user asks"), false);
@@ -233,6 +259,15 @@ Deno.test("gather: definitions + workflow step targets, data with fields", async
         }],
       });
     }
+    if (key === "report list") {
+      return Promise.resolve({
+        results: [
+          { name: "@swamp/method-summary", scope: "method" },
+          { name: "@keeb/wf-sum", description: "Sum.", scope: "workflow" },
+          { name: "@keeb/never-ran", scope: "method" },
+        ],
+      });
+    }
     if (key === "behavior type describe @keeb/gone") {
       return Promise.reject(new Error("unknown type"));
     }
@@ -248,9 +283,16 @@ Deno.test("gather: definitions + workflow step targets, data with fields", async
     }
     return Promise.reject(new Error(`unexpected ${key}`));
   };
-  const queryData = (_p: string, select?: string): Promise<unknown[]> =>
+  const queryData = (p: string, select?: string): Promise<unknown[]> =>
     Promise.resolve(
-      select?.includes('"k"')
+      p.startsWith("name.startsWith")
+        ? [
+          { m: "wf", n: "report-keeb-wf-sum" },
+          { m: "wf", n: "report-keeb-wf-sum-json" },
+          { m: "user", n: "report-swamp-method-summary" },
+          null,
+        ]
+        : select?.includes('"k"')
         ? [{ m: "user", s: "profile", n: "alice", k: ["score"] }, null]
         : select?.includes('"w"')
         ? [null, { m: "old", s: "x", n: "y", w: "wf" }]
@@ -283,4 +325,12 @@ Deno.test("gather: definitions + workflow step targets, data with fields", async
   assertEquals(inventory.data[0].w, undefined);
   assertEquals(inventory.data[1].w, "wf");
   assertEquals(calls.includes("behavior type describe command/shell"), false);
+  assertEquals(inventory.reports, [
+    {
+      name: "@keeb/wf-sum",
+      description: "Sum.",
+      scope: "workflow",
+      owners: ["wf"],
+    },
+  ]);
 });

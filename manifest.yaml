@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@keeb/claude-maker"
-version: "2026.12.06.1"
+version: "2026.12.06.2"
 description: "Write a swamp repo's CLAUDE.md from live state, no LLM: every workflow with its inputs, every behavior method with its arguments, a recipe per workflow that queries the data its runs wrote, and a catalog of every data item with its query and fields."
 license: MIT
 repository: https://github.com/keeb/swamp-claude-maker

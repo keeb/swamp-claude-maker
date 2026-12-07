@@ -106,6 +106,16 @@ export interface DataRow {
   w?: string;
 }
 
+/** A report this repo has run, and what it ran on. */
+export interface ReportInfo {
+  name: string;
+  description: string;
+  /** `method`, `model` or `workflow` */
+  scope: string;
+  /** behaviors or workflows whose runs stored this report */
+  owners: string[];
+}
+
 /** Everything the file is rendered from. */
 export interface Inventory {
   self: string;
@@ -114,6 +124,7 @@ export interface Inventory {
   behaviors: Record<string, string>;
   types: Record<string, TypeInfo>;
   data: DataRow[];
+  reports: ReportInfo[];
 }
 
 /** Rendering settings, mostly from the global arguments. */
@@ -128,35 +139,41 @@ export interface RenderOptions {
 
 // ---------------------------------------------------------------- rendering
 
-/** First sentence, whitespace collapsed, capped at `max` chars. */
-export function firstSentence(text: string | undefined, max = 220): string {
-  const flat = (text ?? "").replace(/\s+/g, " ").trim();
-  if (!flat) return "";
-  // End at the first . ! ? that is outside parentheses, not an abbreviation,
-  // and followed by the end or a new sentence.
-  let s = flat;
-  let depth = 0;
-  for (let i = 0; i < flat.length; i++) {
-    const c = flat[i];
-    if (c === "(") depth++;
-    else if (c === ")") depth = Math.max(0, depth - 1);
-    else if (".!?".includes(c) && depth === 0) {
-      let j = i + 1;
-      while (j < flat.length && `"'\`)`.includes(flat[j])) j++;
-      const atEnd = j === flat.length;
-      const nextStarts = /^\s+[A-Z`"'(\[]/.test(flat.slice(j));
-      const abbrev = /\b(?:e\.g|i\.e|vs|etc|incl|approx)$/.test(
-        flat.slice(0, i),
-      );
-      if ((atEnd || nextStarts) && !abbrev) {
-        s = flat.slice(0, j);
-        break;
-      }
+/**
+ * Split a description into its lead paragraph and the rest, keeping its
+ * structure: each later paragraph or `- ` bullet becomes one detail. Wrapped
+ * lines are joined. Nothing is cut.
+ */
+export function splitDescription(
+  text: string | undefined,
+): { lead: string; details: string[] } {
+  const items: { text: string; bullet: boolean }[] = [];
+  let current: { text: string; bullet: boolean } | null = null;
+  for (const raw of (text ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      current = null;
+      continue;
+    }
+    const bullet = /^[-*]\s+/.exec(line);
+    if (bullet) {
+      current = { text: line.slice(bullet[0].length), bullet: true };
+      items.push(current);
+    } else if (current) {
+      current.text += " " + line;
+    } else {
+      current = { text: line, bullet: false };
+      items.push(current);
     }
   }
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  return cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 20)) + "…";
+  const lead = items.length && !items[0].bullet ? items.shift()!.text : "";
+  return { lead, details: items.map((i) => i.text) };
+}
+
+/** The whole description on one line. */
+export function flatDescription(text: string | undefined): string {
+  const { lead, details } = splitDescription(text);
+  return [lead, ...details].filter((t) => t).join(" ");
 }
 
 function isType(schema: JsonSchema, t: string): boolean {
@@ -198,6 +215,12 @@ function cmd(...parts: string[]): string {
 
 function item(prefix: string, command: string, desc: string): string {
   return desc ? `${prefix} ${command} — ${desc}` : `${prefix} ${command}`;
+}
+
+/** A command line with its full description: lead inline, the rest nested. */
+function described(command: string, description: string): string[] {
+  const { lead, details } = splitDescription(description);
+  return [item("-", command, lead), ...details.map((d) => `  - ${d}`)];
 }
 
 /** Shared prefix/suffix of data names, cut at a separator: `coverage-<…>`. */
@@ -298,7 +321,7 @@ export function renderClaudeMd(inv: Inventory, opts: RenderOptions): string {
         byType: byTypeRow,
         names: [],
         fields: [],
-        description: firstSentence(spec?.description),
+        description: flatDescription(spec?.description),
         workflows: new Set(),
       };
       dataMap.set(key, g);
@@ -319,11 +342,12 @@ export function renderClaudeMd(inv: Inventory, opts: RenderOptions): string {
   );
   out.push("## Workflows (compile targets)");
   for (const wf of workflows) {
-    out.push(item(
-      "-",
-      cmd("swamp workflow run", shellQuote(wf.name), inputFlags(wf.inputs)),
-      firstSentence(wf.description),
-    ));
+    out.push(
+      ...described(
+        cmd("swamp workflow run", shellQuote(wf.name), inputFlags(wf.inputs)),
+        wf.description,
+      ),
+    );
   }
   for (const { type, names } of groups) {
     let target: string;
@@ -341,12 +365,33 @@ export function renderClaudeMd(inv: Inventory, opts: RenderOptions): string {
       a.name.localeCompare(b.name)
     );
     for (const m of methods) {
-      out.push(item(
-        "-",
-        cmd("swamp behavior run", target, m.name, inputFlags(m.arguments)),
-        firstSentence(m.description),
-      ));
+      out.push(
+        ...described(
+          cmd("swamp behavior run", target, m.name, inputFlags(m.arguments)),
+          m.description,
+        ),
+      );
     }
+  }
+  // Reports run on behaviors.
+  const workflowNames = new Set(workflows.map((w) => w.name));
+  const reports = [...inv.reports].sort((a, b) => a.name.localeCompare(b.name));
+  for (const r of reports) {
+    const owners = r.owners.filter((o) =>
+      !workflowNames.has(o) && !excluded.has(inv.behaviors[o])
+    ).sort();
+    if (!owners.length) continue;
+    const target = owners.length === 1
+      ? owners[0]
+      : owners.length >= opts.collapseAt
+      ? "<name>"
+      : `<${owners.join("|")}>`;
+    out.push(
+      ...described(
+        cmd("swamp report get", r.name, "--model", target, "--json"),
+        r.description,
+      ),
+    );
   }
   out.push("");
 
@@ -363,25 +408,36 @@ export function renderClaudeMd(inv: Inventory, opts: RenderOptions): string {
     const reads = owners.flatMap((o) =>
       data.filter((g) => g.owner === o && g.workflows.has(wf.name))
     );
-    if (!reads.length) continue;
+    const wfReports = reports.filter((r) => r.owners.includes(wf.name));
+    if (!reads.length && !wfReports.length) continue;
     const short = wf.name.split("/").pop()!.replace(/[-_]+/g, " ");
     out.push(`When the user asks for ${short}`);
     out.push(item(
       "1.",
       cmd("swamp workflow run", shellQuote(wf.name), inputFlags(wf.inputs)),
-      firstSentence(wf.description),
+      splitDescription(wf.description).lead,
     ));
-    reads.forEach((g, i) =>
-      out.push(item(`${i + 2}.`, dataQuery(g), g.description))
-    );
+    const steps = [
+      ...wfReports.map((r) =>
+        [
+          cmd(
+            "swamp report get",
+            r.name,
+            "--workflow",
+            shellQuote(wf.name),
+            "--json",
+          ),
+          flatDescription(r.description),
+        ] as const
+      ),
+      ...reads.map((g) => [dataQuery(g), g.description] as const),
+    ];
+    steps.forEach(([c, d], i) => out.push(item(`${i + 2}.`, c, d)));
     out.push("");
   }
 
   // ## Catalog contract
   out.push("## Catalog contract (what swamp produces)");
-  out.push(
-    "Root: the swamp data lake (`swamp data query …`). No files on disk are authoritative.",
-  );
   for (const g of data) {
     const shown = g.fields.slice(0, opts.maxFields);
     const more = g.fields.length - shown.length;
@@ -620,8 +676,41 @@ export async function gather(
     }
   });
 
+  // Reports: what is installed, and where this repo has stored their output
+  // (`report-<name without @, / as ->` under the behavior or workflow).
+  const reports: ReportInfo[] = [];
+  try {
+    const list = await swamp(["report", "list"]) as {
+      results?: { name: string; description?: string; scope?: string }[];
+    };
+    const outputs = await queryData(
+      'name.startsWith("report-")',
+      '{"m": modelName, "n": name}',
+    ) as ({ m?: string; n?: string } | null)[];
+    for (const r of list.results ?? []) {
+      if (r.name.startsWith("@swamp/")) continue;
+      const stored = "report-" + r.name.replace(/^@/, "").replaceAll("/", "-");
+      const owners = [
+        ...new Set(
+          outputs.filter((o) => o?.m && o.n === stored).map((o) => o!.m!),
+        ),
+      ];
+      if (!owners.length) continue;
+      reports.push({
+        name: r.name,
+        description: r.description ?? "",
+        scope: r.scope ?? "",
+        owners,
+      });
+    }
+  } catch (err) {
+    logger?.warning("Reports unavailable: {error}", {
+      error: (err as Error).message.split("\n")[0],
+    });
+  }
+
   return {
-    inventory: { self, workflows, behaviors, types, data },
+    inventory: { self, workflows, behaviors, types, data, reports },
     skippedTypes: skippedTypes.sort(),
   };
 }
@@ -631,7 +720,7 @@ export async function gather(
 /** The `@keeb/claude-maker` behavior: one method, `generate`. */
 export const model = {
   type: "@keeb/claude-maker",
-  version: "2026.12.06.1",
+  version: "2026.12.06.2",
   globalArguments: GlobalArgsSchema,
   resources: {
     summary: {
