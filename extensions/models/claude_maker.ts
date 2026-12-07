@@ -19,6 +19,7 @@ import { z } from "npm:zod@4";
 
 const SELF_TYPE = "@keeb/claude-maker";
 
+/** The fixed `## Job loop` paragraph. */
 export const JOB_LOOP =
   "Interpret intent → compile to swamp workflows or behavior methods → measure with `swamp data query`. Swamp is your runtime; it gives you perfect memory of everything that has ever run. It is also your agency. Anything you want to do, you do through swamp. Don't grep disk or read source to verify — query data.";
 
@@ -63,6 +64,7 @@ const SummarySchema = z.object({
 
 // ---------------------------------------------------------------- inventory
 
+/** The subset of JSON Schema read from workflow inputs and method arguments. */
 export interface JsonSchema {
   type?: string | string[];
   properties?: Record<string, JsonSchema>;
@@ -72,6 +74,7 @@ export interface JsonSchema {
   enum?: unknown[];
 }
 
+/** One workflow: name, description, inputs and the steps it runs. */
 export interface WorkflowInfo {
   name: string;
   description: string;
@@ -80,12 +83,14 @@ export interface WorkflowInfo {
   runs: string[];
 }
 
+/** One behavior type: its methods and its data output specs. */
 export interface TypeInfo {
   type: string;
   methods: { name: string; description: string; arguments?: JsonSchema }[];
   specs: { specName: string; kind: string; description: string }[];
 }
 
+/** One stored data item (latest version), in short keys. */
 export interface DataRow {
   /** behavior (definition) name */
   m: string;
@@ -101,6 +106,7 @@ export interface DataRow {
   w?: string;
 }
 
+/** Everything the file is rendered from. */
 export interface Inventory {
   self: string;
   workflows: WorkflowInfo[];
@@ -110,6 +116,7 @@ export interface Inventory {
   data: DataRow[];
 }
 
+/** Rendering settings, mostly from the global arguments. */
 export interface RenderOptions {
   description: string;
   exclude: string[];
@@ -436,6 +443,10 @@ function swampRunner(
   signal?: AbortSignal,
 ): SwampRunner {
   return async (args: string[]) => {
+    // No method-context API lists workflows, definitions or type schemas, so
+    // read-only `swamp … --json` calls fill the gap: fixed subcommands, names
+    // passed as argv (no shell), documented in the README.
+    // swamp-quality-ignore deno-command
     const out = await new Deno.Command(bin, {
       args: [...args, "--json"],
       cwd,
@@ -482,6 +493,10 @@ interface Logger {
   warning: (msg: string, props?: Record<string, unknown>) => void;
 }
 
+/**
+ * Collect workflows, behaviors, type schemas and data from a repo.
+ * `swamp` runs read-only CLI calls; `queryData` is the method context's.
+ */
 export async function gather(
   swamp: SwampRunner,
   queryData: QueryData,
@@ -613,6 +628,7 @@ export async function gather(
 
 // ---------------------------------------------------------------- behavior
 
+/** The `@keeb/claude-maker` behavior: one method, `generate`. */
 export const model = {
   type: "@keeb/claude-maker",
   version: "2026.12.06.1",
